@@ -9,19 +9,17 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: sing-box-unsigned-ipa-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   build-ipa:
-    runs-on: macos-15
-    timeout-minutes: 90
+    runs-on: macos-26
+    timeout-minutes: 120
     steps:
       - name: Checkout sing-box-for-apple
         uses: actions/checkout@v4
         with:
+          repository: q459350062-star/sing-box-for-apple
           ref: main
+          path: sing-box-for-apple
           submodules: recursive
 
       - name: Checkout matching sing-box core
@@ -29,32 +27,41 @@ jobs:
         with:
           repository: SagerNet/sing-box
           ref: v1.14.10
-          path: sing-box-core
+          path: sing-box
 
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: sing-box-core/go.mod
+          go-version-file: sing-box/go.mod
           cache: true
-          cache-dependency-path: sing-box-core/go.sum
+          cache-dependency-path: sing-box/go.sum
 
-      - name: Build matching Libbox XCFramework
+      - name: Build Libbox XCFramework
         shell: bash
         run: |
           set -euo pipefail
           go install github.com/sagernet/gomobile/cmd/gomobile@v0.1.13
           go install github.com/sagernet/gomobile/cmd/gobind@v0.1.13
-          ln -s "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/sing-box-for-apple"
-          cd "$GITHUB_WORKSPACE/sing-box-core"
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          gomobile init
+          cd "$GITHUB_WORKSPACE/sing-box"
           go run ./cmd/internal/build_libbox -target apple
-          test -d "$GITHUB_WORKSPACE/Libbox.xcframework"
+          test -d "$GITHUB_WORKSPACE/sing-box-for-apple/Libbox.xcframework"
+
+      - name: Inspect Xcode environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild -list -project sing-box-for-apple/sing-box.xcodeproj
 
       - name: Build unsigned iOS app
         shell: bash
         run: |
           set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/build"
           xcodebuild \
-            -project sing-box.xcodeproj \
+            -project sing-box-for-apple/sing-box.xcodeproj \
             -scheme SFI \
             -configuration Release \
             -sdk iphoneos \
@@ -64,7 +71,7 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             build > "$GITHUB_WORKSPACE/build/xcodebuild.log" 2>&1 || {
-              tail -n 160 "$GITHUB_WORKSPACE/build/xcodebuild.log"
+              tail -n 200 "$GITHUB_WORKSPACE/build/xcodebuild.log"
               exit 1
             }
           APP_PATH="$GITHUB_WORKSPACE/build/DerivedData/Build/Products/Release-iphoneos/sing-box.app"
