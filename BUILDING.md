@@ -8,3 +8,5 @@ The `Build unsigned iOS IPA` GitHub Actions workflow builds the SFI iOS app on a
 - The output is an unsigned `sing-box-unsigned.ipa` GitHub Actions artifact.
 
 The IPA is not signed for installation. Sign it with a provisioning profile/certificate that supports the app's Network Extension capabilities before installing on a device.
+
+GitHub Actions keeps only the latest build for this branch active; newer commits supersede older queued builds.
