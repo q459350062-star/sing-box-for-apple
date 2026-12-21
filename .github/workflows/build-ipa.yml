@@ -1,0 +1,89 @@
+name: Build unsigned iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '**.swift'
+      - '**.plist'
+      - '**.entitlements'
+      - '**.pbxproj'
+      - '**.xcassets/**'
+      - '.gitmodules'
+      - '.github/workflows/build-ipa.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - name: Checkout sing-box-for-apple
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          submodules: recursive
+
+      - name: Checkout matching sing-box core
+        uses: actions/checkout@v4
+        with:
+          repository: SagerNet/sing-box
+          ref: v1.14.10
+          path: sing-box-core
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: sing-box-core/go.mod
+          cache: true
+          cache-dependency-path: sing-box-core/go.sum
+
+      - name: Build matching Libbox XCFramework
+        shell: bash
+        run: |
+          set -euo pipefail
+          go install github.com/sagernet/gomobile/cmd/gomobile@v0.1.13
+          go install github.com/sagernet/gomobile/cmd/gobind@v0.1.13
+          ln -s "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/sing-box-for-apple"
+          cd "$GITHUB_WORKSPACE/sing-box-core"
+          go run ./cmd/internal/build_libbox -target apple
+          test -d "$GITHUB_WORKSPACE/Libbox.xcframework"
+
+      - name: Build unsigned iOS app
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project sing-box.xcodeproj \
+            -scheme SFI \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$GITHUB_WORKSPACE/build/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build > "$GITHUB_WORKSPACE/build/xcodebuild.log" 2>&1 || {
+              tail -n 160 "$GITHUB_WORKSPACE/build/xcodebuild.log"
+              exit 1
+            }
+          APP_PATH="$GITHUB_WORKSPACE/build/DerivedData/Build/Products/Release-iphoneos/sing-box.app"
+          test -d "$APP_PATH"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/Info.plist"
+          mkdir -p "$GITHUB_WORKSPACE/package/Payload"
+          ditto "$APP_PATH" "$GITHUB_WORKSPACE/package/Payload/sing-box.app"
+          cd "$GITHUB_WORKSPACE/package"
+          /usr/bin/zip -qry "$GITHUB_WORKSPACE/sing-box-unsigned.ipa" Payload
+          /usr/bin/unzip -t "$GITHUB_WORKSPACE/sing-box-unsigned.ipa"
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: sing-box-unsigned-ipa
+          path: sing-box-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
